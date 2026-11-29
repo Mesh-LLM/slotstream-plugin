@@ -1,0 +1,109 @@
+---
+title: Configure
+description: Managed or attached Slotstream endpoints in MeshLLM configuration, model download semantics, verification, and exact connector options.
+---
+
+# Configure
+
+The connector accepts exactly one backend source: a **managed** launch (the
+bundled runtime, or an explicit `--backend-command`) or an **attached**
+endpoint (`url`). The two are mutually exclusive. All options are parsed by
+[`src/lib.rs`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/src/lib.rs);
+Mesh passes the `args` array through unchanged, with no shell interpolation.
+
+## Managed mode
+
+```toml
+[[plugin]]
+name = "slotstream-plugin"
+command = "/absolute/path/slotstream-plugin/slotstream-plugin"
+args = ["--model", "qwen3.8-flash-next:4bit", "--", "--memory-gb", "22"]
+```
+
+Everything before `--` is a connector option; everything after `--` is passed
+to `slotstream serve`. Do not include `serve` or `--port` yourself — the
+plugin owns both and adds an ephemeral loopback port. The memory option above
+was tested with Slotstream 0.2.30; choose options supported by your installed
+version and hardware.
+
+If installed with the Mesh CLI (`mesh-llm plugins install`), omit `command` —
+the installer resolves the executable from the repository name. To use
+another Slotstream installation, pass
+`--backend-command /path/to/slotstream` before `--`. Keep the runtime and
+`mlx.metallib` beside the connector.
+
+## Model downloads
+
+- An explicit `--model <id>` authorizes the upstream `pull` — resumable,
+  hash-verified, license-respecting — before serving. The tested
+  `qwen3.8-flash-next:4bit` pack is about 100 GB.
+- `--model /path/to/existing/directory` uses existing weights and downloads
+  nothing.
+- No model flag means no download, ever.
+- Cached weights live in `~/.slotstream/models` and are retained when Mesh
+  stops or the plugin is removed.
+- To download without starting the plugin:
+  `slotstream-plugin --pull-model <id>`.
+
+## Attach mode
+
+```toml
+[[plugin]]
+name = "slotstream-plugin"
+command = "/absolute/path/slotstream-plugin/slotstream-plugin"
+url = "http://127.0.0.1:11434/v1"
+```
+
+`url` is read from the Mesh-provided `MESH_LLM_PLUGIN_URL` environment
+variable; a literal `--url` flag also works. Attach mode never starts or
+stops your server. URLs must be HTTP(S), end in `/v1`, and carry no
+credentials, query, or fragment. Backend arguments cannot be combined with
+`url`.
+
+## Verify
+
+Run `mesh-llm serve`, then check `http://127.0.0.1:9337/v1/models` and use an
+exact returned model ID with Mesh's OpenAI-compatible chat API. Do not assume
+the upstream alias. A loading endpoint is not inference-ready merely because
+plugin initialization succeeded; Slotstream currently serializes generation,
+and large prompts can have long prefill.
+
+## What commonly goes wrong
+
+- **Both modes at once** — `slotstream plugin accepts either --backend-command
+  or --url, not both`; backend args with `url` are rejected too.
+- **`serve` or `--port` inside your args** — the plugin owns the subcommand
+  and port and refuses the launch.
+- **Missing runtime** — the plugin explains the fix: keep the bundled
+  `slotstream` and `mlx.metallib` beside the executable, pass
+  `--backend-command`, or configure `url`.
+- **Child died at startup** — `slotstream exited before readiness: <status>`;
+  check stderr, which the plugin leaves visible.
+- **Wrong URL shape** — `file://`, credentials, query strings, fragments, or a
+  path not ending in `/v1` are all rejected.
+- **macOS Gatekeeper** — binaries are ad-hoc signed, not notarized; approve
+  on first run. The checksum verifies integrity, not Apple trust.
+- **Unsupported serve options** — options like `--memory-gb` belong to your
+  installed Slotstream version; 0.2.30 with a 22 GB budget is the tested
+  smoke configuration, not a recommendation for every Mac.
+- **Forced termination** — normal plugin shutdown kills only its owned child;
+  `kill -9` on the plugin may leave that child running. Port allocation has a
+  small bind race; a collision is a startup failure, never permission to stop
+  another process.
+
+## Exact options and defaults
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--url <URL>` (or `--url` via env `MESH_LLM_PLUGIN_URL`) | Attach to a running Slotstream `/v1` endpoint; never spawns or stops one | unset |
+| `--backend-command <path>` | Slotstream binary to launch in managed mode | bundled `slotstream` beside the connector executable |
+| `--model <id-or-dir>` | Model ID to `pull` before serving, or an existing directory to use as-is | none — no download |
+| `--pull-model <id>` | Run the upstream downloader for `<id>`, then exit | unset |
+| trailing args after `--` | Passed through to `slotstream serve` | none (`serve --port <ephemeral>` is prepended) |
+
+Validation rules enforced before anything starts: one source only; `--model`
+and `--pull-model` conflict with `url`; `--model` must appear before `--` and
+may not be repeated among the serve options; `serve` and `--port` are
+forbidden in serve options; URLs must end in `/v1` without credentials,
+query, or fragment. The plugin id and endpoint id are both `slotstream`; the
+startup policy is `Any`, so the host may start the plugin at any time.

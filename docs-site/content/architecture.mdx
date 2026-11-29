@@ -1,0 +1,93 @@
+---
+title: Architecture
+description: What the slotstream plugin does internally — argument validation, the managed child lifecycle, health reporting, and ownership boundaries.
+---
+
+# Architecture
+
+The connector is about 600 lines of Rust across two files:
+[`src/main.rs`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/src/main.rs)
+is a two-line entrypoint calling `run_main()`, and
+[`src/lib.rs`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/src/lib.rs)
+holds everything else. It links the pinned Mesh plugin SDK
+(`mesh-llm-plugin`, recorded in
+[`Cargo.toml`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/Cargo.toml)).
+
+## From process start to registered endpoint
+
+1. **Parse and validate.** Clap reads `--url` (also the
+   `MESH_LLM_PLUGIN_URL` environment variable), `--backend-command`,
+   `--pull-model`, `--model`, and trailing serve options after `--`.
+   Validation reduces the input to one of two sources:
+
+   - `Managed { command, args, port }` — the `--backend-command` path, or the
+     bundled `slotstream` resolved as a sibling of the running executable.
+   - `External { base_url }` — a normalized attached URL.
+
+   `--pull-model <id>` short-circuits here: run the upstream downloader, then
+   exit with its status code. The plugin never serves in that mode.
+
+2. **Declare the plugin** with the `plugin!` macro:
+
+   | Piece | Value |
+   | --- | --- |
+   | metadata | name `slotstream`, version, and `plugin_server_info` ("Slotstream SSD Expert Streaming Provider") |
+   | startup policy | `PluginStartupPolicy::Any` |
+   | capabilities | `endpoint:inference`, `endpoint:inference/openai_compatible`, `backend:slotstream`, `backend:ssd-expert-streaming` |
+   | inference | one endpoint with id `slotstream`, protocol `openai_compatible`, streaming supported |
+   | health | managed: child liveness plus `GET /v1/models`; attach: reports the URL |
+   | on initialized | managed: start the backend child once |
+
+3. **Run the host runtime loop.** `PluginRuntime::run` keeps the
+   control-protocol connection to the Mesh host alive. Inference requests
+   bypass the plugin entirely — Mesh routes them to the registered
+   `http://…/v1` address over the OpenAI data plane.
+
+## The managed child lifecycle
+
+- **Port:** `TcpListener::bind("127.0.0.1:0")` claims an ephemeral loopback
+  port; the listener is dropped before spawn, so a collision is a small,
+  documented bind race that fails startup rather than touching anyone else's
+  process.
+- **Optional pull:** if `--model` names an ID (not an existing directory),
+  the plugin runs `<backend> pull <id>` first, inheriting stdout/stderr, and
+  aborts on a nonzero exit.
+- **Spawn:** `<command> serve --port <port> <your serve options>`. Stdin is
+  closed, stdout is discarded, stderr is inherited so backend errors remain
+  visible. The child is spawned with `kill_on_drop(true)`.
+- **Start-once:** the child is created at most once per plugin process. If a
+  later readiness poll sees it already exited, the plugin fails with
+  `slotstream exited before readiness: <status>` rather than respawning.
+- **Health:** managed health checks observe child liveness, then GET
+  `/v1/models` with a 1-second timeout. Responses are explicit strings such
+  as `endpoint=http://127.0.0.1:<port>/v1` or
+  `starting endpoint=… health_status=503` — a loading endpoint reports
+  starting, not healthy.
+- **Endpoint registration:** the managed manifest marks the endpoint
+  `managed_by_plugin`; an attached endpoint is registered as an unmanaged
+  OpenAI HTTP endpoint, and Mesh owns its health checks and model discovery.
+
+## Ownership boundaries
+
+- Attach mode never spawns or stops a server.
+- Managed shutdown kills **only** the child this plugin created; forced
+  termination of the plugin process cannot guarantee cleanup.
+- Weights download only on an explicit `--model` ID or `--pull-model`; an
+  existing model directory skips the download, and cached weights are never
+  deleted by the plugin.
+- No mesh core changes, no installers, and no inference traffic through
+  plugin IPC.
+
+## What it is not
+
+The plugin is a control-plane adapter, not a model engine: Slotstream does
+all inference and SSD streaming. Streaming, tool, and vision capability are
+features of your Slotstream version, not independently validated adapter
+guarantees, and this repository claims no throughput benchmark — the
+validated 22 GB / 32K-context setup is a smoke test, not a recommendation.
+
+The default test suite proves the adapter contracts (manifests, arguments,
+URL validation, single-child startup, owned-child teardown) with a harmless
+local fixture; the opt-in real-runtime check described in
+[Verification and limits](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/docs/DETAILS.md#verification-and-limits)
+exercises chat and streaming against actual weights.

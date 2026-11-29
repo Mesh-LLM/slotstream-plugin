@@ -1,0 +1,71 @@
+---
+title: Releasing
+description: How the signed Apple Silicon archive with the bundled Slotstream runtime is built, smoke-tested, and published.
+---
+
+# Releasing
+
+One GitHub Actions workflow,
+[`release.yml`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/.github/workflows/release.yml)
+("macOS package"), runs on pull requests, pushes to `main`, matching `vX.Y.Z`
+tags, and manual dispatch.
+
+## What CI does
+
+The `package` job runs on `macos-15` with pinned Rust 1.99.0:
+
+1. `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D
+   warnings`, and `cargo test --locked` — the same checks you run locally.
+2. On tags only: verify `vX.Y.Z` matches `version` in both
+   [`Cargo.toml`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/Cargo.toml)
+   and
+   [`plugin.toml`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/plugin.toml).
+3. [`scripts/package-macos.sh`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/scripts/package-macos.sh)
+   builds, signs, packages, and smokes the extracted archive.
+4. The archive and its `.sha256` upload as the `slotstream-plugin-macos`
+   artifact. Cargo output is cleaned afterwards.
+
+The `publish` job runs only on tags: it downloads the exact artifact,
+verifies the checksum, and creates the GitHub release with the archive and
+checksum. **Manual dispatch produces artifacts only — no release.**
+
+## What goes into the archive
+
+`package-macos.sh` requires Apple Silicon macOS and:
+
+- Builds `mesh-slotstream` with locked dependencies and copies it into the
+  package as `slotstream-plugin` (the name the Mesh installer resolves).
+- Downloads upstream Slotstream release 0.2.30 from GitHub, verifies it
+  against the pinned SHA-256
+  `e7a3e6532ae0931ea3538abe1974dead0fc741d9d8a529e1f02517b7ac78335c`, and
+  bundles `slotstream`, `mlx.metallib`, `build-identity.json`, and
+  `build-source.tar.gz`.
+- Copies `licenses/`, `README.md`, and `LICENSE`, and writes a `plugin.toml`
+  with name rewritten to `slotstream-plugin` and command to
+  `slotstream-plugin`.
+- Ad-hoc codesigns (`codesign --force --sign -`) and strictly verifies the
+  connector, then tars the package and writes the `.sha256`.
+- Smokes the extracted archive: `--help` on the connector, `--version` and
+  `pull --help` on the bundled runtime, a deterministic `doctor` what-if
+  (`--memory-gb 22 --sim-ram 32 --sim-working-set 24 --sim-available 32`, no
+  weights or GPU), and a check that the packaged `plugin.toml` names the
+  right command. No model weights, Keychain credentials, or Apple signing
+  secrets are involved.
+
+## Reproduce locally
+
+On an Apple Silicon Mac with Rust 1.99.0:
+
+```sh
+bash scripts/package-macos.sh
+```
+
+The script stages into a temp directory and runs `cargo clean` on exit.
+
+## Checklist for a release
+
+1. Bump the version in `Cargo.toml` and `plugin.toml` together.
+2. Commit, then push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Watch the workflow; the package job must go green before `publish` runs.
+4. Confirm the release page lists `slotstream-plugin-aarch64-apple-darwin.tar.gz`
+   and its `.sha256`.
