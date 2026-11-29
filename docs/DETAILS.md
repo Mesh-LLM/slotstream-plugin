@@ -77,10 +77,12 @@ Alternatively, attach a server you already started:
 [[plugin]]
 name = "slotstream"
 command = "/absolute/path/to/mesh-slotstream"
+
+[plugin.settings]
 url = "http://127.0.0.1:11434/v1"
 ```
 
-`url` is passed by MeshLLM through `MESH_LLM_PLUGIN_URL`; `--url` also works.
+MeshLLM passes the declared `url` at initialization. `--url` also works.
 Attach mode never starts or stops the server. URL and managed command are mutually
 exclusive. URLs must end in `/v1`, without credentials, query, or fragment.
 
