@@ -1,0 +1,82 @@
+---
+title: Mesh slotstream plugin
+description: Run SSD-backed Apple Silicon models with MeshLLM through managed or attached OpenAI endpoints.
+---
+
+# Introducing the slotstream plugin
+
+The `slotstream` plugin is a standalone Rust control-plane adapter that
+publishes a [Slotstream](https://github.com/carloslfu/slotstream) server to
+MeshLLM as an OpenAI-compatible inference endpoint. Slotstream runs large
+mixture-of-experts models on an Apple Silicon Mac by keeping their weights on
+SSD and loading the experts needed for each token into a bounded RAM cache,
+so a model whose weights would not all fit in RAM can still serve tokens —
+at the cost of waiting for disk reads.
+
+The plugin does no inference itself. It launches and supervises
+`slotstream serve` for you (**managed mode**) or attaches to a server you
+already run (**attach mode**), then registers the endpoint with Mesh. Chat
+requests go directly to the backend's HTTP API — nothing flows through plugin
+IPC — and mesh core is untouched.
+
+**Status: experimental.** See the
+[verification and limits notes](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/docs/DETAILS.md#verification-and-limits)
+for what has and has not been validated. Requires Apple Silicon and macOS 14+.
+
+## The shortest useful example
+
+Install a release (no separate Slotstream installation needed), then point
+Mesh at the connector in `~/.mesh-llm/config.toml`:
+
+```toml
+[[plugin]]
+name = "slotstream-plugin"
+command = "/absolute/path/slotstream-plugin/slotstream-plugin"
+args = ["--model", "qwen3.8-flash-next:4bit", "--", "--memory-gb", "22"]
+```
+
+Run `mesh-llm serve`, then check `http://127.0.0.1:9337/v1/models` and use an
+exact returned model ID with Mesh's OpenAI-compatible chat API. The explicit
+`--model` authorizes a resumable, hash-verified download (about 100 GB for the
+tested 4-bit pack); weights are cached in `~/.slotstream/models` and reused
+afterwards. Starting without `--model` never downloads anything. Full steps:
+[Install](/getting-started/) and [Configure](/getting-started/configure/).
+
+## Why use it
+
+- **Run models bigger than RAM** on a single Apple Silicon Mac: Slotstream
+  keeps the shared model component resident and streams routed experts from
+  SSD into a cache-slot pool shared across layers.
+- **Mesh handles the rest:** model discovery, endpoint health, and inference
+  routing are owned by the host; the plugin only registers a healthy
+  OpenAI-compatible endpoint.
+- **Explicit resource control:** you choose the model and pass supported
+  memory/context options to the runtime. No automatic installers or implicit
+  downloads.
+- **Safe ownership boundaries:** attach mode never stops your server; managed
+  shutdown stops only the child this plugin created.
+
+## What it does internally
+
+On startup the plugin validates its arguments into exactly one source —
+bundled or `--backend-command` managed launch, or an attached `url` — then
+declares a `plugin!` manifest with an inference endpoint and health hooks and
+runs the Mesh host runtime loop. Managed mode spawns
+`slotstream serve --port <ephemeral-loopback-port>` with your serve options
+and observes `/v1/models` plus child liveness. Details in
+[Architecture](/architecture/).
+
+## Where the exact options live
+
+Every connector flag, its default, and the validation rules are tabled on
+[Configure](/getting-started/configure/). The authoritative sources are
+[`src/lib.rs`](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/src/lib.rs)
+and the [README](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/README.md)
+in the repository.
+
+## Learn
+
+- [Install](/getting-started/) — release archives, the Mesh installer, or building from source
+- [Configure](/getting-started/configure/) — managed vs attach mode, model downloads, verification, troubleshooting
+- [Architecture](/architecture/) — the managed child lifecycle, health reporting, and ownership boundaries
+- [Releasing](/releasing/) — how the signed, bundled archive is produced and published

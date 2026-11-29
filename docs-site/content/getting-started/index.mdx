@@ -1,0 +1,77 @@
+---
+title: Install
+description: Install the Slotstream plugin from a release archive, through the Mesh installer, or build it from source.
+---
+
+# Install
+
+The plugin runs on **Apple Silicon Macs with macOS 14+**. Release archives
+bundle the connector, Slotstream 0.2.30 and its Metal runtime — no separate
+Slotstream installation is needed. **Model weights are never bundled**; they
+download separately once you choose a model explicitly (about 100 GB for the
+tested 4-bit pack).
+
+## Install from a release
+
+Download the Apple Silicon archive and its `.sha256` from
+[Releases](https://github.com/Mesh-LLM/slotstream-plugin/releases), then:
+
+```sh
+shasum -a 256 -c slotstream-plugin-aarch64-apple-darwin.tar.gz.sha256
+tar xzf slotstream-plugin-aarch64-apple-darwin.tar.gz
+```
+
+Install the adapter with Mesh's GitHub installer:
+
+```sh
+mesh-llm plugins install Mesh-LLM/slotstream-plugin
+```
+
+The archive contains the connector (`slotstream-plugin`), the bundled
+`slotstream` binary and `mlx.metallib`, upstream build identity and source,
+license notices under `licenses/`, and a `plugin.toml` rewritten for the
+installer. Binaries are signed, **not notarized**; macOS may require
+approval on first run. A checksum verifies integrity, not Apple trust.
+
+Optionally pre-download weights without starting the plugin:
+
+```sh
+/absolute/path/slotstream-plugin/slotstream-plugin --pull-model qwen3.8-flash-next:4bit
+```
+
+Model downloads reuse upstream's resumable, hash-verified cache and retain
+weights in `~/.slotstream/models` even when Mesh stops or the plugin is
+removed. An existing model directory is used as-is, skipping the download.
+
+## Build from source
+
+```sh
+cargo build --locked --release
+# Binary: target/release/mesh-slotstream
+```
+
+CI pins Rust 1.99.0; any toolchain supporting edition 2024 builds the crate.
+Source builds keep the executable name `mesh-slotstream` — use that path in
+`[[plugin]].command`. Release packages rename it to `slotstream-plugin` for
+Mesh installer compatibility. A source build has no bundled runtime next to
+it, so either place a Slotstream `slotstream` binary beside the executable
+(the plugin resolves a sibling automatically) or pass
+`--backend-command /path/to/slotstream`.
+
+## Test, lint, format
+
+```sh
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo clean
+```
+
+The default test suite needs no weights or GPU: it covers manifest
+ownership, launch arguments, URL validation, attachment, missing binaries,
+one-child startup, and owned-child teardown using a harmless local process
+fixture. An opt-in real-runtime check against actual weights exists; see
+[Verification and limits](https://github.com/Mesh-LLM/slotstream-plugin/blob/main/docs/DETAILS.md#verification-and-limits)
+in the repository docs.
+
+Next: [Configure](/getting-started/configure/).
