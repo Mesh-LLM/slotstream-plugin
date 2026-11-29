@@ -25,13 +25,14 @@ async fn exchange(
     response.payload.context("response payload")
 }
 
-async fn initialize(stream: &mut LocalStream) -> Result<String> {
+async fn initialize(stream: &mut LocalStream, settings_json: &str) -> Result<String> {
     let response = exchange(
         stream,
         1,
         proto::envelope::Payload::InitializeRequest(proto::InitializeRequest {
             host_protocol_version: PROTOCOL_VERSION,
             host_version: "slotstream-protocol-test".into(),
+            settings_json: settings_json.into(),
             ..Default::default()
         }),
     )
@@ -67,12 +68,13 @@ async fn executable_handshake_and_clean_shutdown() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let socket = dir.path().join("host.sock");
     let listener = UnixListener::bind(&socket)?;
-    let mut child = plugin_command(&socket)
-        .args(["--url", "http://127.0.0.1:11434/v1"])
-        .spawn()?;
+    let mut child = plugin_command(&socket).spawn()?;
     let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
     let mut stream = LocalStream::Unix(stream);
-    assert_eq!(initialize(&mut stream).await?, "http://127.0.0.1:11434/v1");
+    assert_eq!(
+        initialize(&mut stream, r#"{"url":"http://127.0.0.1:11434/v1"}"#).await?,
+        "http://127.0.0.1:11434/v1"
+    );
     let health = exchange(
         &mut stream,
         2,
@@ -129,7 +131,7 @@ async fn real_slotstream_managed_inference() -> Result<()> {
         .spawn()?;
     let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
     let mut stream = LocalStream::Unix(stream);
-    let base = initialize(&mut stream).await?;
+    let base = initialize(&mut stream, "{}").await?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
         .build()?;
@@ -275,7 +277,7 @@ async fn selected_model_download_failure_does_not_start_server() -> Result<()> {
         .spawn()?;
     let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
     let mut stream = LocalStream::Unix(stream);
-    let _ = initialize(&mut stream).await;
+    let _ = initialize(&mut stream, "{}").await;
     let status = timeout(Duration::from_secs(10), child.wait()).await??;
     assert!(!status.success());
     assert_eq!(std::fs::read_to_string(receipt)?, "pull\nfixture-model\n");

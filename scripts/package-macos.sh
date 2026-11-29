@@ -27,6 +27,7 @@ sed -e 's/name = "slotstream"/name = "slotstream-plugin"/' \
     plugin.toml > "$stage/slotstream-plugin/plugin.toml"
 codesign --force --sign - "$stage/slotstream-plugin/slotstream-plugin"
 codesign --verify --strict "$stage/slotstream-plugin/slotstream-plugin"
+MESH_LLM_PLUGIN_NAME=slotstream-plugin "$stage/slotstream-plugin/slotstream-plugin" --print-package-manifest > "$stage/slotstream-plugin/plugin-manifest.json"
 archive=slotstream-plugin-aarch64-apple-darwin.tar.gz
 tar -czf "dist/$archive" -C "$stage" slotstream-plugin
 (cd dist && shasum -a 256 "$archive" > "$archive.sha256" && shasum -a 256 -c "$archive.sha256")
