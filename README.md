@@ -61,6 +61,8 @@ Alternatively, attach to an existing Slotstream server:
 [[plugin]]
 name = "slotstream-plugin"
 command = "/absolute/path/slotstream-plugin/slotstream-plugin"
+
+[plugin.settings]
 url = "http://127.0.0.1:11434/v1"
 ```
 
