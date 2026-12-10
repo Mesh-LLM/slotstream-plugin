@@ -55,15 +55,17 @@ choose options supported by your installed version and hardware.
 Run `mesh-llm serve`, then check `http://127.0.0.1:9337/v1/models` and use an
 exact returned model ID with Mesh's OpenAI-compatible chat API.
 
-Alternatively, attach to an existing Slotstream server:
+Linux and Windows packages for x86-64 and ARM64 contain the Mesh connector.
+Install the archive for your Mesh node and set `plugin.settings.url` to a
+reachable Slotstream server running on Apple Silicon. Apple Silicon packages
+also support connecting to an existing server:
 
 ```toml
 [[plugin]]
 name = "slotstream-plugin"
-command = "/absolute/path/slotstream-plugin/slotstream-plugin"
 
 [plugin.settings]
-url = "http://127.0.0.1:11434/v1"
+url = "http://slotstream-host:11434/v1"
 ```
 
 Attach mode never stops your server. Managed mode stops only its owned child on
