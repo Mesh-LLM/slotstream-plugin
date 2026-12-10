@@ -1,9 +1,12 @@
 //! Real plugin executable, socket transport and endpoint registration.
 //! Set SLOTSTREAM_E2E_BINARY and SLOTSTREAM_E2E_MODEL_DIR for real inference.
 use anyhow::{Context, Result, bail};
-use mesh_llm_plugin::{LocalStream, PROTOCOL_VERSION, proto, read_envelope, write_envelope};
-use std::{path::Path, process::Stdio, time::Duration};
-use tokio::{net::UnixListener, process::Command, time::timeout};
+use mesh_llm_plugin::{
+    LocalListener, LocalStream, PROTOCOL_VERSION, bind_side_stream, proto, read_envelope,
+    write_envelope,
+};
+use std::{process::Stdio, time::Duration};
+use tokio::{process::Command, time::timeout};
 
 async fn exchange(
     stream: &mut LocalStream,
@@ -49,14 +52,24 @@ async fn initialize(stream: &mut LocalStream, settings_json: &str) -> Result<Str
         .context("endpoint address")
 }
 
-fn plugin_command(socket: &Path) -> Command {
+async fn host_listener() -> Result<LocalListener> {
+    let unique = tempfile::tempdir()?;
+    let stream_id = unique
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("test listener ID")?;
+    bind_side_stream("slotstream-test", stream_id).await
+}
+
+fn plugin_command(listener: &LocalListener) -> Command {
     let mut command = Command::new(
         std::env::var("SLOTSTREAM_TEST_PLUGIN")
             .unwrap_or_else(|_| env!("CARGO_BIN_EXE_mesh-slotstream").to_string()),
     );
     command
-        .env("MESH_LLM_PLUGIN_ENDPOINT", socket)
-        .env("MESH_LLM_PLUGIN_TRANSPORT", "unix")
+        .env("MESH_LLM_PLUGIN_ENDPOINT", listener.endpoint())
+        .env_remove("MESH_LLM_PLUGIN_TRANSPORT")
         .env_remove("MESH_LLM_PLUGIN_URL")
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -65,12 +78,9 @@ fn plugin_command(socket: &Path) -> Command {
 
 #[tokio::test]
 async fn executable_handshake_and_clean_shutdown() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let socket = dir.path().join("host.sock");
-    let listener = UnixListener::bind(&socket)?;
-    let mut child = plugin_command(&socket).spawn()?;
-    let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
-    let mut stream = LocalStream::Unix(stream);
+    let listener = host_listener().await?;
+    let mut child = plugin_command(&listener).spawn()?;
+    let mut stream = timeout(Duration::from_secs(10), listener.accept()).await??;
     assert_eq!(
         initialize(&mut stream, r#"{"url":"http://127.0.0.1:11434/v1"}"#).await?,
         "http://127.0.0.1:11434/v1"
@@ -111,10 +121,8 @@ async fn executable_handshake_and_clean_shutdown() -> Result<()> {
 async fn real_slotstream_managed_inference() -> Result<()> {
     let binary = std::env::var("SLOTSTREAM_E2E_BINARY").context("SLOTSTREAM_E2E_BINARY")?;
     let model = std::env::var("SLOTSTREAM_E2E_MODEL_DIR").context("SLOTSTREAM_E2E_MODEL_DIR")?;
-    let dir = tempfile::tempdir()?;
-    let socket = dir.path().join("host.sock");
-    let listener = UnixListener::bind(&socket)?;
-    let mut command = plugin_command(&socket);
+    let listener = host_listener().await?;
+    let mut command = plugin_command(&listener);
     if binary != "bundled" {
         command.args(["--backend-command", &binary]);
     }
@@ -129,8 +137,7 @@ async fn real_slotstream_managed_inference() -> Result<()> {
             "32768",
         ])
         .spawn()?;
-    let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
-    let mut stream = LocalStream::Unix(stream);
+    let mut stream = timeout(Duration::from_secs(10), listener.accept()).await??;
     let base = initialize(&mut stream, "{}").await?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
@@ -264,9 +271,8 @@ async fn selected_model_download_failure_does_not_start_server() -> Result<()> {
         "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$RECEIPT\"\nexit 7\n",
     )?;
     std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o700))?;
-    let socket = dir.path().join("host.sock");
-    let listener = UnixListener::bind(&socket)?;
-    let mut child = plugin_command(&socket)
+    let listener = host_listener().await?;
+    let mut child = plugin_command(&listener)
         .env("RECEIPT", &receipt)
         .args([
             "--backend-command",
@@ -275,8 +281,7 @@ async fn selected_model_download_failure_does_not_start_server() -> Result<()> {
             "fixture-model",
         ])
         .spawn()?;
-    let (stream, _) = timeout(Duration::from_secs(10), listener.accept()).await??;
-    let mut stream = LocalStream::Unix(stream);
+    let mut stream = timeout(Duration::from_secs(10), listener.accept()).await??;
     let _ = initialize(&mut stream, "{}").await;
     let status = timeout(Duration::from_secs(10), child.wait()).await??;
     assert!(!status.success());
