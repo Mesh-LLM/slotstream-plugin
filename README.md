@@ -96,3 +96,7 @@ checks and smokes the extracted binary, then cleans Cargo output. No model weigh
 Bundled runtime provenance: upstream v0.2.30, source `924442a2100a02caf5e2047dd67234a119e228dc`, archive SHA-256 `e7a3e6532ae0931ea3538abe1974dead0fc741d9d8a529e1f02517b7ac78335c`. Upstream MIT and third-party notices are in `licenses/slotstream/`; original build identity and source archive are retained.
 
 For an explicit download without starting Mesh, run the extracted `slotstream-plugin --pull-model qwen3.8-flash-next:4bit`.
+
+The same guidance is published as a browsable site in
+[docs-site](docs-site/). Run `npm run dev` there to edit locally and
+`npm run build` to produce the static output.
